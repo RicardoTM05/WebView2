@@ -1,4 +1,16 @@
-#usage -----> powershell -ExecutionPolicy Bypass -Command "& {. .\Build-CPP.ps1; Dist -major 0 -minor 0 -patch 6}"
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File .\Build-CPP.ps1 1.1.0         builds version 1.1.0
+#   powershell -ExecutionPolicy Bypass -File .\Build-CPP.ps1 1.0.9.7668    builds a pre-release (four numbers)
+#   powershell -ExecutionPolicy Bypass -File .\Build-CPP.ps1               builds the version already in WebView2.rc
+#
+# A version given on the command line is written first to WebView2\WebView2.rc (FILEVERSION and STRPRODUCTVER) and
+# to the Version line of every example skin's [Metadata] section, then the build runs. skin_definition.json and the
+# output file names follow the .rc, as before.
+# The functions can still be loaded on their own: . .\Build-CPP.ps1, then Dist or Dist 1.1.0.
+param(
+    [Parameter(Position = 0)][string]$Version
+)
+
 $msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\Msbuild\Current\Bin\MSBuild.exe"
 
 function Add-RMSkinFooter {
@@ -57,6 +69,164 @@ function Add-RMSkinFooter {
     }
 }
 
+# Reads a text file and remembers its encoding, so it can be written back exactly as it was:
+# UTF-16 LE/BE or UTF-8 with their byte-order mark, UTF-8 without one, or the system's ANSI code page.
+function Read-TextFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $Path).Path)
+
+    if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $enc = New-Object System.Text.UnicodeEncoding($false, $true) }
+    elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { $enc = New-Object System.Text.UnicodeEncoding($true, $true) }
+    elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $enc = New-Object System.Text.UTF8Encoding($true) }
+    else {
+        # No byte-order mark: UTF-8 if the bytes are valid UTF-8, otherwise ANSI (how rc.exe reads such a file)
+        try {
+            $null = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($bytes)
+            $enc = New-Object System.Text.UTF8Encoding($false)
+        }
+        catch { $enc = [System.Text.Encoding]::Default }
+    }
+
+    $preamble = $enc.GetPreamble().Length
+    return [pscustomobject]@{
+        Text     = $enc.GetString($bytes, $preamble, $bytes.Length - $preamble)
+        Encoding = $enc
+    }
+}
+
+function Write-TextFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory = $true)][System.Text.Encoding]$Encoding
+    )
+
+    $body = $Encoding.GetBytes($Text)
+    $preamble = $Encoding.GetPreamble()
+    $bytes = New-Object byte[] ($preamble.Length + $body.Length)
+    [System.Array]::Copy($preamble, 0, $bytes, 0, $preamble.Length)
+    [System.Array]::Copy($body, 0, $bytes, $preamble.Length, $body.Length)
+    [System.IO.File]::WriteAllBytes((Resolve-Path $Path).Path, $bytes)
+}
+
+# Checks a version given on the command line: three or four numbers, each 0 to 65535 (a FILEVERSION limit).
+function Test-VersionString {
+    param([Parameter(Mandatory = $true)][string]$Ver)
+
+    if ($Ver -notmatch '^\d+(\.\d+){2,3}$') {
+        throw "Invalid version '$Ver'. Use three or four numbers: 1.1.0 or 1.0.9.7668"
+    }
+    foreach ($part in $Ver.Split('.')) {
+        if ([int64]$part -gt 65535) { throw "Invalid version '$Ver': each number must be 65535 or less." }
+    }
+}
+
+# Writes the version to the .rc: STRPRODUCTVER as given, FILEVERSION with four numbers (a fourth 0 for "1.1.0").
+function Set-PluginVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$RcPath,
+        [Parameter(Mandatory = $true)][string]$Ver
+    )
+
+    if (!(Test-Path $RcPath)) { throw "Resource file not found: $RcPath" }
+
+    $file = Read-TextFile $RcPath
+    $text = $file.Text
+
+    $parts = @($Ver.Split('.'))
+    if ($parts.Count -eq 3) { $parts += '0' }
+    $fileVersion = $parts -join ','
+
+    $productPattern = '(#define\s+STRPRODUCTVER\s+)"[^"]*"'
+    $filePattern = '(FILEVERSION\s+)\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+'
+    if ($text -notmatch $productPattern) { throw "STRPRODUCTVER not found in $RcPath" }
+    if ($text -notmatch $filePattern) { throw "FILEVERSION not found in $RcPath" }
+
+    $text = [regex]::Replace($text, $productPattern, { param($m) $m.Groups[1].Value + '"' + $Ver + '"' }, 'None')
+    $text = [regex]::Replace($text, $filePattern, { param($m) $m.Groups[1].Value + $fileVersion }, 'None')
+
+    Write-TextFile -Path $RcPath -Text $text -Encoding $file.Encoding
+    Write-Host "Set $RcPath to version $Ver (FILEVERSION $fileVersion)" -ForegroundColor Green
+}
+
+# Writes the version to the Version line of the [Metadata] section of every skin .ini under SkinsPath.
+# Other sections are left alone, and each file keeps its encoding (UTF-16 LE for Rainmeter skins).
+function Set-SkinVersions {
+    param(
+        [Parameter(Mandatory = $true)][string]$SkinsPath,
+        [Parameter(Mandatory = $true)][string]$Ver
+    )
+
+    if (!(Test-Path $SkinsPath)) { throw "Skins folder not found: $SkinsPath" }
+
+    $updated = 0
+    foreach ($ini in Get-ChildItem -Path $SkinsPath -Filter *.ini -Recurse -File) {
+        $file = Read-TextFile $ini.FullName
+
+        # Split keeping each line's ending, so CRLF/LF stay as they are
+        $lines = [regex]::Split($file.Text, '(?<=\n)')
+        $section = ''
+        $changed = $false
+
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            $header = [regex]::Match($line, '^\s*\[([^\]]+)\]\s*$')
+            if ($header.Success) { $section = $header.Groups[1].Value.Trim(); continue }
+
+            if ($section -ieq 'Metadata') {
+                $match = [regex]::Match($line, '^([ \t]*Version[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*)(\r?\n)?$', 'IgnoreCase')
+                if ($match.Success -and $match.Groups[2].Value -ne $Ver) {
+                    $lines[$i] = $match.Groups[1].Value + $Ver + $match.Groups[4].Value
+                    $changed = $true
+                }
+            }
+        }
+
+        if ($changed) {
+            Write-TextFile -Path $ini.FullName -Text ($lines -join '') -Encoding $file.Encoding
+            $updated++
+            Write-Host "  $($ini.FullName.Substring((Resolve-Path $SkinsPath).Path.Length + 1))" -ForegroundColor Gray
+        }
+    }
+
+    Write-Host "Set the [Metadata] Version of $updated skin(s) to $Ver" -ForegroundColor Green
+}
+
+function Get-PluginVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$RcPath
+    )
+
+    if (!(Test-Path $RcPath)) {
+        throw "Resource file not found: $RcPath"
+    }
+
+    # ReadAllText follows the byte-order mark, so this works whether the .rc is saved as UTF-16 or UTF-8
+    $rc = [System.IO.File]::ReadAllText((Resolve-Path $RcPath).Path)
+
+    # STRPRODUCTVER has three or four numbers: "1.1.0" or "1.0.9.7658"
+    $product = [regex]::Match($rc, '#define\s+STRPRODUCTVER\s+"(\d+(?:\.\d+){2,3})"')
+    if (-not $product.Success) {
+        throw "STRPRODUCTVER not found in $RcPath (expected: #define STRPRODUCTVER `"major.minor.patch`" or `"major.minor.patch.build`")"
+    }
+    $ver = $product.Groups[1].Value
+    $partCount = $ver.Split('.').Count
+
+    # FILEVERSION is what Windows shows in the DLL's properties; it must match STRPRODUCTVER:
+    # all four numbers when STRPRODUCTVER has four, the first three otherwise
+    $file = [regex]::Match($rc, 'FILEVERSION\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)')
+    if (-not $file.Success) {
+        throw "FILEVERSION not found in $RcPath"
+    }
+    $fileVer = ((1..$partCount) | ForEach-Object { $file.Groups[$_].Value }) -join '.'
+    if ($fileVer -ne $ver) {
+        throw "Version mismatch in ${RcPath}: FILEVERSION is $fileVer but STRPRODUCTVER is $ver. Update both."
+    }
+
+    return $ver
+}
+
 function BumpVersion {
     param(
         [Parameter(Mandatory = $true)][string]$ver
@@ -71,10 +241,12 @@ function BumpVersion {
     $skinDef = Get-Content $skinDefPath -Raw | ConvertFrom-Json
 
     $skinDef.version = $ver
+    # Add-Member, so this also works if the file has no "output" entry yet
+    $skinDef | Add-Member -NotePropertyName output -NotePropertyValue ".\dist\$($skinDef.name)_v$ver.rmskin" -Force
 
     ($skinDef | ConvertTo-Json -Depth 10) | Set-Content $skinDefPath -Encoding UTF8
 
-    Write-Host "Bumped skin_definition.json to version $ver" -ForegroundColor Green
+    Write-Host "Bumped skin_definition.json to version $ver (output: $($skinDef.output))" -ForegroundColor Green
 }
 
 function New-Package {
@@ -516,18 +688,29 @@ function Copy-DllToStandardizedFolder {
 }
 
 function Dist {
-    param (
-        [Parameter(Mandatory = $true)][int16]$major,
-        [Parameter(Mandatory = $true)][int16]$minor,
-        [Parameter(Mandatory = $true)][int16]$patch
+    param(
+        # Optional: the version to build ("1.1.0" or "1.0.9.7668"). Empty = the version already in the .rc
+        [string]$Version
     )
 
     $solutionFile = ".\WebView2-Plugin.sln"
     $projectName = "WebView2"
+    $rcPath = ".\$projectName\$projectName.rc"
     
     if (!(Test-Path $solutionFile)) {
         throw "Solution file not found: $solutionFile"
     }
+
+    # A version from the command line goes into the .rc and the skins first, so the build uses it
+    if ($Version) {
+        Test-VersionString $Version
+        Set-PluginVersion -RcPath $rcPath -Ver $Version
+        Set-SkinVersions -SkinsPath ".\Resources\Skins" -Ver $Version
+    }
+
+    # Read the version before building, so a mismatch stops the build early
+    $ver = Get-PluginVersion -RcPath $rcPath
+    Write-Host "Packaging $projectName version $ver" -ForegroundColor Yellow
 
     if (Test-Path $msbuild) {
         Write-Host "Starting build process..." -ForegroundColor Yellow
@@ -562,7 +745,6 @@ function Dist {
     New-Item -ItemType Directory -Path ".\dist\x64" -Force | Out-Null
     New-Item -ItemType Directory -Path ".\dist\x32" -Force | Out-Null
 
-    $ver = "$($major).$($minor).$($patch)"
     BumpVersion $ver
 
     # Find and copy built DLLs to standardized folders
@@ -657,5 +839,16 @@ function Dist {
     }
     if ($x32Files) {
         Write-Host "  - x32 plugins: $($x32Files.Count) file(s)" -ForegroundColor Gray
+    }
+}
+
+# Run with -File (or as .\Build-CPP.ps1): build right away. Dot-sourced (. .\Build-CPP.ps1): only load the functions.
+if ($MyInvocation.InvocationName -ne '.') {
+    try {
+        Dist -Version $Version
+    }
+    catch {
+        Write-Host "Build failed: $_" -ForegroundColor Red
+        exit 1
     }
 }

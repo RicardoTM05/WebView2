@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CustomEvents Demo</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <h1>Custom Events</h1>
+
+    <div class="container">
+        <!-- Display: the monitor the skin is on -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Display</span>
+                <span class="card-subtitle">Move the skin to another monitor</span>
+            </div>
+            <div id="display-output" class="value-display">Waiting...</div>
+            <div id="display-status" class="status"></div>
+        </div>
+
+        <!-- Window: the skin window and the WebView area -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Window</span>
+                <span class="card-subtitle">Move or zoom the skin</span>
+            </div>
+            <div id="window-output" class="value-display">Waiting...</div>
+            <div id="window-status" class="status"></div>
+        </div>
+
+        <!-- Input: dragging and the Ctrl key -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Input</span>
+                <span class="card-subtitle">Drag the skin or press Ctrl</span>
+            </div>
+            <div id="input-output" class="value-display">Waiting...</div>
+            <div id="input-status" class="status"></div>
+        </div>
+
+        <!-- Skin: the skin's own settings (Rainmeter 5.0+) -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Skin</span>
+                <span class="card-subtitle">Change the skin's settings in the Skin Menu</span>
+            </div>
+            <div id="skin-output" class="value-display">Waiting... (needs Rainmeter 5.0 or later)</div>
+            <div id="skin-status" class="status"></div>
+        </div>
+
+        <!-- Every event, newest first -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Event Log</span>
+                <span class="card-subtitle">Newest first</span>
+            </div>
+            <div id="log-container" class="log-container"></div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+
+</html>

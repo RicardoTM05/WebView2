@@ -126,3 +126,18 @@ h1 {
     border-radius: 2px solid transparent;
     background-clip: content-box;
 }
+
+/* ========================================
+   Drag the skin
+   ======================================== */
+/* The page is dragged from script.js. Text can only be selected in the value boxes and inputs. */
+body {
+    user-select: none;
+}
+
+.value-display,
+.log-container,
+input,
+textarea {
+    user-select: text;
+}

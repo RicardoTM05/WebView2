@@ -342,3 +342,21 @@ window.addEventListener('DOMContentLoaded', () => {
     setStatus('idle-status', msg);
     setStatus('clipboard-write-status', msg);
 });
+
+// ========================================
+// Drag the skin
+// ========================================
+// Pressing the left mouse button anywhere on the page starts a native skin drag (needs ApiAccess=1).
+// Rainmeter moves the window itself, so snapping, KeepOnScreen and saving the position work as usual.
+// The drag starts once the cursor moves 4 pixels, so plain clicks still work.
+document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || typeof RainmeterAPI === 'undefined') return;
+    // Leave text fields and the value boxes alone, so text can be typed and selected.
+    // Buttons drag too: a click that doesn't move 4 pixels still reaches them.
+    if (e.target.closest('input, select, textarea, .value-display, .log-container')) return;
+    // Leave scrollbars alone: a click on a scrollbar lands outside the element's client area
+    // (inline elements report a client size of 0, so they're skipped by this check)
+    const t = e.target;
+    if ((t.clientWidth && e.offsetX >= t.clientWidth) || (t.clientHeight && e.offsetY >= t.clientHeight)) return;
+    RainmeterAPI.Drag(4);
+});

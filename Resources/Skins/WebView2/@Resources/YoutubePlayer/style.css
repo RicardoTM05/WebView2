@@ -127,10 +127,9 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
-   Header (draggable region)
+   Header
 --------------------------------------------------------------------------- */
 .head {
-    app-region: drag; /* Rainmeter / WebView2 drag region */
     height: var(--header-height);
     padding: var(--space-sm);
 }
@@ -195,7 +194,6 @@ h5 {
     display: flex;
     align-items: center;
     margin-left: auto;
-    app-region: no-drag;
 }
 
 /* Shared button styles */
@@ -219,7 +217,6 @@ h5 {
     cursor: pointer;
     user-select: none;
 
-    app-region: no-drag;
     transition: background-color var(--transition-fast),
                 color var(--transition-fast);
 }
@@ -294,7 +291,6 @@ input {
     outline: none;
 
     box-shadow: inset 0 2px 8px var(--soft-shadow);
-    app-region: no-drag;
 
     border: 1px solid var(--border-muted);
 
@@ -344,7 +340,6 @@ input:focus {
 .handle {
     position: absolute;
     background: transparent;
-	app-region: no-drag;
 }
 
 .right {

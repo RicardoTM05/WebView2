@@ -124,3 +124,16 @@ document.querySelector("#next-month").addEventListener("click", () => {
 
 renderWeekdays();
 renderCalendar();
+
+// ========================================
+// Drag the skin
+// ========================================
+// Pressing the left mouse button on the page starts a native skin drag (needs ApiAccess=1).
+// Rainmeter moves the window itself, so snapping, KeepOnScreen and saving the position work as usual.
+// The drag starts once the cursor moves 4 pixels, so plain clicks still work.
+document.addEventListener('mousedown', e => {
+    if (e.button !== 0 || typeof RainmeterAPI === 'undefined') return;
+    // Leave interactive elements alone
+    if (e.target.closest('button, a, input, select, textarea')) return;
+    RainmeterAPI.Drag(4);
+});

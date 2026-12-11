@@ -5,15 +5,14 @@
 #include "PathUtils.h"
 #include "Utils.h"
 #include "../API/RainmeterAPI.h"
+#include <stdexcept>
 #include <vector>
 
-// Path and URI utilities
 std::wstring NormalizeUri(const std::wstring& uri)
 {
 	const std::wstring scheme_sep = L"://";
 	auto scheme_pos = uri.find(scheme_sep);
-	if (scheme_pos == std::wstring::npos)
-		return uri;
+	if (scheme_pos == std::wstring::npos) return uri;
 
 	const std::wstring scheme = uri.substr(0, scheme_pos);
 	const size_t after_scheme = scheme_pos + scheme_sep.length();
@@ -21,62 +20,55 @@ std::wstring NormalizeUri(const std::wstring& uri)
 	if (scheme == L"file")
 	{
 		size_t last_slash = uri.find_last_of(L'/');
-		if (last_slash != std::wstring::npos)
-		{
-			return uri.substr(0, last_slash + 1);
-		}
+		if (last_slash != std::wstring::npos) return uri.substr(0, last_slash + 1);
 		return uri;
 	}
 
 	size_t path_start = uri.find(L'/', after_scheme);
-	if (path_start == std::wstring::npos)
-	{
-		return uri + L"/";
-	}
+	if (path_start == std::wstring::npos) return uri + L"/";
 
 	return uri.substr(0, path_start + 1);
 }
 
-std::wstring NormalizePath(void* rm, LPCWSTR path)
+bool IsRelativePath(const std::wstring& path)
 {
-	if (!path || !*path)
-		return {};
+	return !path.empty() && path[0] != L'/' && (path.length() < 2 || path[1] != L':');
+}
 
-	std::wstring value = path;
-
-	// Relative path - absolute
-	if (value[0] != L'/' && (value.length() < 2 || value[1] != L':'))
-	{
-		if (LPCWSTR absolutePath = RmPathToAbsolute(rm, value.c_str()))
-		{
-			value = absolutePath;
-		}
-	}
-
-	// Normalize slashes
-	for (wchar_t& ch : value)
+void ToForwardSlashes(std::wstring& path)
+{
+	for (wchar_t& ch : path)
 	{
 		if (ch == L'\\') ch = L'/';
 	}
+}
 
-	// Enforce extension if required
-	auto dotPos = value.find_last_of(L'.');
-	if (dotPos == std::wstring::npos)
+std::wstring NormalizePath(void* rm, LPCWSTR path)
+{
+	if (!path || !*path) return {};
+
+	std::wstring value = path;
+
+	if (IsRelativePath(value))
 	{
-		RmLog(rm, LOG_ERROR, L"Execute: File extension is missing, use '.js'.");
+		if (LPCWSTR absolutePath = RmPathToAbsolute(rm, value.c_str())) value = absolutePath;
+	}
+
+	ToForwardSlashes(value);
+
+	// Only the file name's extension counts: a folder on the way may have a dot in its name.
+	const size_t nameStart = value.find_last_of(L'/');
+	const size_t dotPos = value.find_last_of(L'.');
+	if (dotPos == std::wstring::npos || (nameStart != std::wstring::npos && dotPos < nameStart))
+	{
+		RmLogF(rm, LOG_ERROR, L"WebView2: Execute \"%s\": the file has no extension, use a .js file.", value.c_str());
 		return {};
 	}
 
-	std::wstring extension = value.substr(dotPos);
-	for (wchar_t& ch : extension)
-		ch = towlower(ch);
-
+	const std::wstring extension = value.substr(dotPos);
 	if (_wcsicmp(extension.c_str(), L".js") != 0)
 	{
-		std::wstring msg = L"Execute: The file extension '";
-		msg.append(extension);
-		msg += L"' is not supported. Use '.js' extension.";
-		RmLog(rm, LOG_ERROR, msg.c_str());
+		RmLogF(rm, LOG_ERROR, L"WebView2: Execute \"%s\": %s files are not supported, use a .js file.", value.c_str(), extension.c_str());
 		return {};
 	}
 	return value;
@@ -94,9 +86,7 @@ bool IsFilePathSyntax(LPCWSTR input)
 
 	while (*p) {
 		if (wcschr(L"<>:\"|?*();'", *p)) {
-			if (!(*p == L':' && p == input + 1)) {
-				return false;
-			}
+			if (!(*p == L':' && p == input + 1)) return false;
 		}
 
 		if (*p == L'\\' || *p == L'/') {
@@ -110,9 +100,7 @@ bool IsFilePathSyntax(LPCWSTR input)
 	}
 
 	if (lastDot != nullptr && lastDot != input) {
-		if (!iswspace(*(lastDot + 1)) && *(lastDot + 1) != L'\0') {
-			hasExtension = true;
-		}
+		if (!iswspace(*(lastDot + 1)) && *(lastDot + 1) != L'\0')  hasExtension = true;
 	}
 
 	bool hasSpace = (wcschr(input, L' ') != nullptr);
@@ -124,17 +112,20 @@ bool IsFilePathSyntax(LPCWSTR input)
 	return hasSeparator || hasExtension;
 }
 
-// File reading utilities
 std::wstring ReadScriptFile(const std::wstring& path)
 {
-	std::ifstream is(path, std::ios::binary);
-	if (!is) {
-		throw std::runtime_error("Failed to open file");
-	}
+	const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("the file can't be opened (it doesn't exist or can't be read)");
 
-	// Read all bytes
-	std::vector<char> bytes((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
-	size_t n = bytes.size();
+	std::vector<char> bytes;
+	char chunk[16384];
+	DWORD read = 0;
+	BOOL ok = TRUE;
+	while ((ok = ReadFile(file, chunk, sizeof(chunk), &read, nullptr)) && read > 0) bytes.insert(bytes.end(), chunk, chunk + read);
+	CloseHandle(file);
+	if (!ok) throw std::runtime_error("the file can't be read");
+
+	const size_t n = bytes.size();
 	if (n == 0) return std::wstring();
 
 	const unsigned char* ub = reinterpret_cast<const unsigned char*>(bytes.data());
@@ -145,24 +136,15 @@ std::wstring ReadScriptFile(const std::wstring& path)
 		return Utf8ToWstring(reinterpret_cast<const char*>(ub + 3), static_cast<int>(n - 3));
 	}
 
-	if (n >= 2 && ub[0] == 0xFFu && ub[1] == 0xFEu) {
-		// UTF-16 LE with BOM
+	// UTF-16 with BOM, little or big endian
+	const bool utf16le = n >= 2 && ub[0] == 0xFFu && ub[1] == 0xFEu;
+	const bool utf16be = n >= 2 && ub[0] == 0xFEu && ub[1] == 0xFFu;
+	if (utf16le || utf16be) {
 		std::wstring out;
 		out.reserve((n - 2) / 2);
 		for (size_t i = 2; i + 1 < n; i += 2) {
-			wchar_t ch = static_cast<wchar_t>(ub[i] | (ub[i + 1] << 8));
-			out.push_back(ch);
-		}
-		return out;
-	}
-
-	if (n >= 2 && ub[0] == 0xFEu && ub[1] == 0xFFu) {
-		// UTF-16 BE with BOM -> swap bytes
-		std::wstring out;
-		out.reserve((n - 2) / 2);
-		for (size_t i = 2; i + 1 < n; i += 2) {
-			wchar_t ch = static_cast<wchar_t>((ub[i] << 8) | ub[i + 1]);
-			out.push_back(ch);
+			out.push_back(utf16le ? static_cast<wchar_t>(ub[i] | (ub[i + 1] << 8))
+				: static_cast<wchar_t>((ub[i] << 8) | ub[i + 1]));
 		}
 		return out;
 	}

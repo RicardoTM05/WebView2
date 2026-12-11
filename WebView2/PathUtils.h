@@ -6,10 +6,11 @@
 
 #include <Windows.h>
 #include <string>
-#include <fstream>
 
 // Path and URI utilities
 std::wstring NormalizeUri(const std::wstring& uri);
+bool IsRelativePath(const std::wstring& path); // not starting with '/' or a drive letter ("C:")
+void ToForwardSlashes(std::wstring& path);
 std::wstring NormalizePath(void* rm, LPCWSTR path);
 bool IsFilePathSyntax(LPCWSTR input);
 

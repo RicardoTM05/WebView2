@@ -52,3 +52,18 @@ h1 {
 ::-webkit-scrollbar-thumb { background: linear-gradient(to bottom, var(--primary), var(--secondary)); border-radius: 4px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: linear-gradient(to bottom, var(--secondary), var(--primary)); border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* ========================================
+   Drag the skin
+   ======================================== */
+/* The page is dragged from script.js. Text can only be selected in the value boxes and inputs. */
+body {
+    user-select: none;
+}
+
+.value-display,
+.log-container,
+input,
+textarea {
+    user-select: text;
+}
